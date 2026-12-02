@@ -1,6 +1,12 @@
 # Changelog
 
-## 0.7.0 (unreleased)
+## 0.7.1 (unreleased)
+
+### Changed
+
+- Publish the Turnix Admin changes from 0.7.0 after its release workflow stalled.
+
+## 0.7.0 — 2026-12-02
 
 ### Added
 
