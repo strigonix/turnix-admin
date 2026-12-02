@@ -110,7 +110,21 @@ Run the backend command without `--static-dir` to serve the API only. In a secon
 
 Use a disposable schema named `turnix_admin_test`. Apply the Turnix migrations to it, then clear any preloaded failures in the disposable schema and run `backend/tests/seed.sql` once as the test database owner. Grant the restricted permissions above on that schema to a test account. Set `TURNIX_ADMIN_TEST_DB_URL` to its SQLAlchemy URL (`mysql+pymysql://…/turnix_admin_test`) and run `uv run --locked pytest` in `backend/`.
 
-Launch the console against the same disposable schema with separate test administrator credentials. In `frontend/`, run `npx playwright install chromium`, set `TURNIX_ADMIN_E2E_USERNAME` and `TURNIX_ADMIN_E2E_PASSWORD` to those credentials, and run `npm run test:e2e`. If the console is on another port, set `TURNIX_ADMIN_E2E_URL` to its base URL. The tests create and revoke tokens and resolve a seeded failure. Use a freshly seeded test schema for each run.
+Run the frontend E2E suite from the repository root after installing the
+frontend dependencies. MariaDB server binaries and `uv` must be on PATH.
+
+```bash
+npm --prefix frontend run test:e2e
+```
+
+The command installs Chromium if needed, builds the frontend, starts Admin
+with a fresh MariaDB and temporary credentials, and removes that setup on
+exit. Pass Playwright options after `--`, for example
+`npm --prefix frontend run test:e2e -- --headed --grep "resolves a failure"`.
+
+Open `frontend/playwright-report/index.html` to review the latest run.
+GitHub Actions attaches the report as the `playwright-report` artifact. The
+report from the published release is also linked from GitHub Pages.
 
 ## Architecture
 

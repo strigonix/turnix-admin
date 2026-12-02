@@ -127,8 +127,15 @@ jobs:
       - name: Install frontend documentation dependencies
         working-directory: frontend
         run: npm ci
-      - name: Generate the backend and frontend references and copy the landing page
-        run: python3 scripts/build_docs.py "$RUNNER_TEMP/site"
+      - name: Download the Playwright report for this release
+        uses: actions/download-artifact@v8
+        with:
+          name: playwright-report
+          path: ${{ runner.temp }}/playwright-report
+      - name: Build the documentation and include the Playwright report
+        run: |
+          python3 scripts/build_docs.py "$RUNNER_TEMP/site" \
+            --e2e-report "$RUNNER_TEMP/playwright-report"
       - name: Upload the complete static site
         uses: actions/upload-pages-artifact@v4
         with:
@@ -136,7 +143,7 @@ jobs:
           path: ${{ runner.temp }}/site
 
   pages:
-    name: Publish backend and frontend documentation
+    name: Publish documentation and the Playwright report
     needs: documentation
     runs-on: ubuntu-slim
     timeout-minutes: 10

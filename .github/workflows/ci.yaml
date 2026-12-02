@@ -161,15 +161,7 @@ jobs:
           SQL
           docker exec -i -e MYSQL_PWD ci-mariadb mariadb -u root turnix_admin_test < backend/tests/schema.sql
           docker exec -i -e MYSQL_PWD ci-mariadb mariadb -u root turnix_admin_test < backend/tests/seed.sql
-          docker exec -i -e MYSQL_PWD ci-mariadb mariadb -u root turnix_admin_test <<'SQL'
-          GRANT SELECT (id, label, role, created_at_utc, revoked_at_utc, latest_request_utc),
-            INSERT (label, role, created_at_utc, token_sha256), UPDATE (revoked_at_utc)
-            ON turnix_admin_test.api_tokens TO 'ci_app'@'%';
-          GRANT SELECT, UPDATE (resolved_at_utc, resolution_note)
-            ON turnix_admin_test.boe_update_failures TO 'ci_app'@'%';
-          GRANT SELECT ON turnix_admin_test.turnix_schema TO 'ci_app'@'%';
-          GRANT SELECT ON turnix_admin_test.turnix_operations TO 'ci_app'@'%';
-          SQL
+          docker exec -i -e MYSQL_PWD ci-mariadb mariadb -u root turnix_admin_test < backend/tests/grants.sql
           admin_password=$(openssl rand -hex 24)
           echo "::add-mask::$admin_password"
           {
@@ -199,13 +191,11 @@ jobs:
           if-no-files-found: error
           retention-days: 7
       - name: Install frontend and Chromium
-        if: github.event_name == 'pull_request'
         working-directory: frontend
         run: |
           npm ci
           npx playwright install --with-deps chromium
       - name: Reset the failure fixture for the browser tests
-        if: github.event_name == 'pull_request'
         run: |
           export MYSQL_PWD="$CI_MARIADB_ROOT_PASSWORD"
           docker exec -i -e MYSQL_PWD ci-mariadb mariadb -u root turnix_admin_test <<'SQL'
@@ -214,7 +204,7 @@ jobs:
           SQL
           docker exec -i -e MYSQL_PWD ci-mariadb mariadb -u root turnix_admin_test < backend/tests/seed.sql
       - name: Run browser tests against Admin
-        if: github.event_name == 'pull_request'
+        id: playwright
         run: |
           npm --prefix frontend run build
           backend/.venv/bin/turnix-admin --static-dir frontend/dist &
@@ -225,7 +215,17 @@ jobs:
             sleep 1
           done
           curl -fsS -o /dev/null http://127.0.0.1:8010/
-          npm --prefix frontend run test:e2e
+          cd frontend
+          npm exec -- playwright test
+
+      - name: Store the Playwright report
+        if: ${{ !cancelled() && (steps.playwright.outcome == 'success' || steps.playwright.outcome == 'failure') }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-report
+          path: frontend/playwright-report/
+          if-no-files-found: warn
+          retention-days: 7
 
       - name: Check out the proposed merge for the image build
         if: github.event_name == 'pull_request' && github.base_ref == 'main'

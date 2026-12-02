@@ -101,8 +101,27 @@ En `backend/`, ejecuta `uv run --locked ruff check`,
 `npm run lint`, `npm run check` y `npm test`. Para probar con MariaDB, apunta
 `TURNIX_ADMIN_TEST_DB_URL` a un esquema desechable `turnix_admin_test`
 preparado con las migraciones de Turnix y `backend/tests/seed.sql`.
-La
-[referencia generada](https://strigonix.github.io/turnix-admin/) reúne la
+### Pruebas E2E del frontal
+
+Ejecuta este comando desde la raíz del repositorio con las dependencias del
+frontal instaladas y los ejecutables de MariaDB y `uv` en el PATH.
+
+```bash
+npm --prefix frontend run test:e2e
+```
+
+El comando instala Chromium si hace falta, compila el frontal, inicia Admin
+con una MariaDB nueva y credenciales temporales, y limpia el entorno al salir.
+Pasa las opciones de Playwright tras `--`, por ejemplo
+`npm --prefix frontend run test:e2e -- --headed --grep "resolves a failure"`.
+
+Abre `frontend/playwright-report/index.html` para revisar la última ejecución.
+GitHub Actions adjunta el informe como artefacto `playwright-report`. El
+informe de la release publicada también se enlaza desde GitHub Pages.
+
+### Documentación generada
+
+La [referencia generada](https://strigonix.github.io/turnix-admin/) reúne la
 documentación del backend y del frontal.
 
 Con las dependencias de ambos instaladas, ejecuta

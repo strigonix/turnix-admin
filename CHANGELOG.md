@@ -13,6 +13,16 @@
 - Added CodeQL and an 80% line coverage gate for both backend and frontend,
   with MariaDB tests under restricted grants, Playwright flows and a container
   smoke check before release.
+- Added a one-command local E2E runner that builds the frontend, starts Admin
+  with a seeded disposable MariaDB and temporary credentials, and cleans up
+  after Playwright exits. Both READMEs document the command and how to pass
+  Playwright options.
+- Added automatic HTML reports with a screenshot of the final state for each
+  passing test and of the failure state for each failing test. GitHub Actions
+  attaches the report to PR and release runs, and GitHub Pages links to the
+  report generated for the published release.
+- Added an E2E test for switching between Light, Dark and System, preserving
+  the selection across reloads, and following the operating system preference.
 - Added signed release promotion through the GitHub App, UTC changelog dating,
   code owner approval for the current PR head, and release branch cleanup
   after merging from GitHub.

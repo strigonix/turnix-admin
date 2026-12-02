@@ -12,6 +12,46 @@ async function signIn(page: Page) {
   await page.getByRole('button', { name: 'Entrar' }).click();
 }
 
+test('switches color themes, remembers the choice and follows the system setting', async ({
+  page,
+}) => {
+  await page.emulateMedia({ colorScheme: 'light' });
+  await page.goto('/#/tokens');
+  const themes = page.getByRole('group', { name: 'Tema de color' });
+  const system = themes.getByRole('button', { name: 'Sistema' });
+  const light = themes.getByRole('button', { name: 'Claro' });
+  const dark = themes.getByRole('button', { name: 'Oscuro' });
+  const root = page.locator('html');
+  const background = () =>
+    root.evaluate((element) => getComputedStyle(element).backgroundColor);
+
+  await expect(system).toHaveAttribute('aria-pressed', 'true');
+  const lightBackground = await background();
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await expect.poll(background).not.toBe(lightBackground);
+  const darkBackground = await background();
+
+  await light.click();
+  await expect(root).toHaveCSS('background-color', lightBackground);
+  await page.reload();
+  await expect(light).toHaveAttribute('aria-pressed', 'true');
+  await expect(root).toHaveCSS('background-color', lightBackground);
+
+  await page.emulateMedia({ colorScheme: 'light' });
+  await dark.click();
+  await expect(root).toHaveCSS('background-color', darkBackground);
+  await page.reload();
+  await expect(dark).toHaveAttribute('aria-pressed', 'true');
+  await expect(root).toHaveCSS('background-color', darkBackground);
+
+  await system.click();
+  await page.reload();
+  await expect(system).toHaveAttribute('aria-pressed', 'true');
+  await expect(root).toHaveCSS('background-color', lightBackground);
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await expect(root).toHaveCSS('background-color', darkBackground);
+});
+
 test('issues a token, reveals the secret once, revokes it and signs out', async ({
   page,
 }) => {
