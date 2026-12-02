@@ -1,0 +1,146 @@
+@import 'tailwindcss';
+@import './brand/palette.css';
+@source '../node_modules/flowbite-svelte/dist';
+@source '../node_modules/flowbite-svelte-admin-dashboard/dist';
+
+@custom-variant dark {
+  &:where([data-theme='dark'], [data-theme='dark'] *) {
+    @slot;
+  }
+  @media (prefers-color-scheme: dark) {
+    &:where(:root:not([data-theme]), :root:not([data-theme]) *) {
+      @slot;
+    }
+  }
+}
+
+@theme inline {
+  --color-brand-shell: var(--shell);
+  --color-brand-panel: var(--panel);
+  --color-brand-inset: var(--inset);
+  --color-brand-line: var(--line);
+  --color-brand-muted: var(--muted);
+  --color-brand-accent: var(--accent);
+  --color-brand-selected: var(--active-bg);
+  --color-brand-selected-text: var(--active-text);
+
+  --color-gray-100: var(--inset);
+  --color-gray-200: var(--line);
+  --color-gray-300: var(--muted);
+  --color-gray-400: var(--muted);
+  --color-gray-500: var(--muted);
+  --color-gray-600: var(--input-line);
+  --color-gray-700: var(--line);
+  --color-gray-800: var(--panel);
+  --color-gray-900: var(--bg);
+
+  --color-primary-300: var(--active-line);
+  --color-primary-500: var(--accent);
+  --color-primary-600: var(--accent);
+  --color-primary-700: var(--accent);
+  --color-primary-800: var(--action-hover);
+}
+
+@layer base {
+  body {
+    @apply m-0;
+  }
+
+  button:not(:disabled) {
+    @apply cursor-pointer;
+  }
+
+  th,
+  td {
+    @apply px-4 py-3 text-left align-top;
+  }
+}
+
+#app {
+  display: flex;
+  height: 100dvh;
+  flex-direction: column;
+}
+.page-scroll {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+  overflow-y: auto;
+}
+.page-scroll:focus-visible {
+  outline-offset: -2px;
+}
+.site-footer {
+  flex: none;
+  border-top: 1px solid var(--line);
+  padding-bottom: env(safe-area-inset-bottom);
+  background: var(--shell);
+}
+
+@layer components {
+  .panel {
+    @apply rounded-xl border border-brand-line bg-brand-panel shadow-sm;
+  }
+
+  .label {
+    @apply mb-1.5 block text-sm font-medium;
+  }
+
+  .field {
+    @apply w-full min-w-0 rounded-lg border border-gray-600 bg-brand-inset px-3 py-2 text-sm focus:border-brand-accent focus:outline-2 focus:outline-brand-accent;
+  }
+
+  .error {
+    @apply rounded-lg border p-3 text-sm;
+    border-color: var(--warning-line);
+    background: var(--warning-bg);
+    color: var(--warning-text);
+  }
+
+  .table-heading {
+    @apply border-y border-brand-line bg-brand-inset text-xs font-semibold text-brand-muted;
+  }
+}
+
+button.bg-primary-700 {
+  background: var(--accent);
+  color: var(--action-text);
+}
+
+button.bg-primary-700:not(:disabled):hover {
+  background: var(--action-hover);
+}
+
+.theme-switch {
+  @apply inline-flex w-fit flex-wrap gap-1 rounded-lg border border-brand-line bg-brand-inset p-1;
+}
+
+.theme-switch button {
+  @apply rounded-md px-2.5 py-1.5 text-sm font-semibold;
+}
+
+.theme-switch button[aria-pressed='true'],
+.theme-switch button:hover {
+  @apply bg-brand-selected text-brand-selected-text;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.info-badge {
+  background: var(--info-bg);
+  color: var(--info-text);
+}
+
+.active-badge {
+  background: var(--active-bg);
+  color: var(--active-text);
+}
+
+.revoked-badge {
+  background: var(--warning-bg);
+  color: var(--warning-text);
+}
