@@ -1,6 +1,6 @@
 [project]
 name = "turnix-admin"
-version = "0.7.0"
+version = "0.7.1"
 description = "Local administration console for Turnix"
 requires-python = ">=3.15.2,<3.16"
 dependencies = ["fastapi", "pydantic", "pymysql[rsa]", "python-dotenv", "sqlalchemy", "uvicorn"]
