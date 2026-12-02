@@ -1,0 +1,305 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [development, main]
+    types: [opened, reopened, synchronize, ready_for_review, edited]
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  codeql:
+    uses: ./.github/workflows/codeql.yaml
+    permissions:
+      contents: read
+      security-events: write
+
+  branch:
+    if: github.event_name == 'pull_request'
+    name: Branch and version policy
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    steps:
+      - name: Check the PR source
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.base_ref }}
+          HEAD: ${{ github.head_ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          REPOSITORY: ${{ github.repository }}
+          AUTHOR: ${{ github.event.pull_request.user.login }}
+          RELEASE_APP: ${{ vars.TURNIX_RELEASE_APP_LOGIN }}
+        run: |
+          case "$BASE:$HEAD" in
+            development:feature/?*) ;;
+            main:release/?*)
+              test "$HEAD_REPO" = "$REPOSITORY"
+              test -n "$RELEASE_APP" && test "${AUTHOR,,}" = "${RELEASE_APP,,}" || exit 1
+              ;;
+            main:hotfix/?*) test "$HEAD_REPO" = "$REPOSITORY" ;;
+            *) echo "Open feature/* PRs against development and release/* or hotfix/** PRs against main."; exit 1 ;;
+          esac
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify the promotion against its development snapshot
+        if: github.base_ref == 'main' && startsWith(github.head_ref, 'release/')
+        env:
+          RELEASE_REF: ${{ github.head_ref }}
+          RELEASE_HEAD: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: python3 scripts/promote_release.py validate "$RELEASE_REF" "$RELEASE_HEAD" --main "$BASE_SHA"
+      - name: Preview the next release against main
+        if: github.base_ref == 'development'
+        run: python3 scripts/promote_release.py preview HEAD
+      - name: Check package versions
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          if [[ "$BASE_REF" == main ]]; then
+            python3 scripts/check_release.py --base "$BASE_SHA" --require-final-changelog
+          else
+            python3 scripts/check_release.py
+          fi
+
+  quality:
+    name: Frontend coverage
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: 0.13.7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.14.0
+      - name: Check backend
+        working-directory: backend
+        run: |
+          uv sync --locked --python 3.15.2
+          uv run --no-sync ruff format --check .
+          uv run --no-sync ruff check .
+          uv run --no-sync mypy src
+      - name: Check frontend
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run lint
+          npm run check
+          npx playwright install --with-deps chromium
+          npm run test:coverage
+          echo '### Frontend line coverage' >> "$GITHUB_STEP_SUMMARY"
+          ../backend/.venv/bin/python ../scripts/check_coverage.py coverage/cobertura-coverage.xml |
+            tee -a "$GITHUB_STEP_SUMMARY"
+          npm run build
+      - name: Store the frontend coverage report
+        uses: actions/upload-artifact@v7
+        with:
+          name: frontend-coverage
+          path: frontend/coverage/cobertura-coverage.xml
+          if-no-files-found: error
+          retention-days: 7
+      - name: Verify the documentation build on pull requests
+        if: github.event_name == 'pull_request'
+        run: python3 scripts/build_docs.py "$RUNNER_TEMP/site"
+
+  integration:
+    name: Backend coverage
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: 0.13.7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.14.0
+      - name: Install backend dependencies
+        working-directory: backend
+        run: uv sync --locked --python 3.15.2
+      - name: Start an isolated MariaDB
+        run: |
+          db_password=$(openssl rand -hex 24)
+          root_password=$(openssl rand -hex 24)
+          echo "::add-mask::$root_password"
+          echo "::add-mask::$db_password"
+          export MARIADB_ROOT_PASSWORD="$root_password"
+          docker run -d --name ci-mariadb -p 127.0.0.1:13367:3306 \
+            -e MARIADB_ROOT_PASSWORD -e MARIADB_DATABASE=turnix_admin_test \
+            --health-cmd 'healthcheck.sh --connect --innodb_initialized' \
+            --health-interval 2s --health-retries 30 mariadb:11.8
+          for attempt in {1..45}; do
+            if [[ $(docker inspect --format '{{.State.Health.Status}}' ci-mariadb) == healthy ]]; then
+              break
+            fi
+            sleep 2
+          done
+          test "$(docker inspect --format '{{.State.Health.Status}}' ci-mariadb)" = healthy
+          export MYSQL_PWD="$root_password"
+          docker exec -i -e MYSQL_PWD ci-mariadb mariadb -u root turnix_admin_test <<SQL
+          CREATE USER 'ci_app'@'%' IDENTIFIED BY '$db_password';
+          SQL
+          docker exec -i -e MYSQL_PWD ci-mariadb mariadb -u root turnix_admin_test < backend/tests/schema.sql
+          docker exec -i -e MYSQL_PWD ci-mariadb mariadb -u root turnix_admin_test < backend/tests/seed.sql
+          docker exec -i -e MYSQL_PWD ci-mariadb mariadb -u root turnix_admin_test <<'SQL'
+          GRANT SELECT (id, label, role, created_at_utc, revoked_at_utc, latest_request_utc),
+            INSERT (label, role, created_at_utc, token_sha256), UPDATE (revoked_at_utc)
+            ON turnix_admin_test.api_tokens TO 'ci_app'@'%';
+          GRANT SELECT, UPDATE (resolved_at_utc, resolution_note)
+            ON turnix_admin_test.boe_update_failures TO 'ci_app'@'%';
+          GRANT SELECT ON turnix_admin_test.turnix_schema TO 'ci_app'@'%';
+          GRANT SELECT ON turnix_admin_test.turnix_operations TO 'ci_app'@'%';
+          SQL
+          admin_password=$(openssl rand -hex 24)
+          echo "::add-mask::$admin_password"
+          {
+            echo "CI_MARIADB_ROOT_PASSWORD=$root_password"
+            echo "TURNIX_ADMIN_TEST_DB_URL=mysql+pymysql://ci_app:$db_password@127.0.0.1:13367/turnix_admin_test"
+            echo "TURNIX_ADMIN_DB_HOST=127.0.0.1"
+            echo "TURNIX_ADMIN_DB_PORT=13367"
+            echo "TURNIX_ADMIN_DB_NAME=turnix_admin_test"
+            echo "TURNIX_ADMIN_DB_USER=ci_app"
+            echo "TURNIX_ADMIN_DB_PASSWORD=$db_password"
+            echo "TURNIX_ADMIN_USERNAME=ci-admin"
+            echo "TURNIX_ADMIN_PASSWORD=$admin_password"
+            echo "TURNIX_ADMIN_E2E_USERNAME=ci-admin"
+            echo "TURNIX_ADMIN_E2E_PASSWORD=$admin_password"
+          } >> "$GITHUB_ENV"
+      - name: Run backend tests with coverage
+        run: |
+          backend/.venv/bin/pytest -c backend/pyproject.toml backend/tests --cov --cov-config=backend/pyproject.toml \
+            --cov-precision=2 --cov-fail-under=80 --cov-report=term-missing --cov-report=xml:coverage.xml
+          echo '### Backend line coverage' >> "$GITHUB_STEP_SUMMARY"
+          backend/.venv/bin/python scripts/check_coverage.py coverage.xml | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Store the backend coverage report
+        uses: actions/upload-artifact@v7
+        with:
+          name: backend-coverage
+          path: coverage.xml
+          if-no-files-found: error
+          retention-days: 7
+      - name: Install frontend and Chromium
+        if: github.event_name == 'pull_request'
+        working-directory: frontend
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+      - name: Reset the failure fixture for the browser tests
+        if: github.event_name == 'pull_request'
+        run: |
+          export MYSQL_PWD="$CI_MARIADB_ROOT_PASSWORD"
+          docker exec -i -e MYSQL_PWD ci-mariadb mariadb -u root turnix_admin_test <<'SQL'
+          TRUNCATE TABLE api_tokens;
+          TRUNCATE TABLE boe_update_failures;
+          SQL
+          docker exec -i -e MYSQL_PWD ci-mariadb mariadb -u root turnix_admin_test < backend/tests/seed.sql
+      - name: Run browser tests against Admin
+        if: github.event_name == 'pull_request'
+        run: |
+          npm --prefix frontend run build
+          backend/.venv/bin/turnix-admin --static-dir frontend/dist &
+          server_pid=$!
+          trap 'kill "$server_pid" 2>/dev/null || true' EXIT
+          for attempt in {1..30}; do
+            if curl -fsS -o /dev/null http://127.0.0.1:8010/; then break; fi
+            sleep 1
+          done
+          curl -fsS -o /dev/null http://127.0.0.1:8010/
+          npm --prefix frontend run test:e2e
+
+      - name: Check out the proposed merge for the image build
+        if: github.event_name == 'pull_request' && github.base_ref == 'main'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the container image before merging to main
+        if: github.event_name == 'pull_request' && github.base_ref == 'main'
+        run: |
+          image="local/turnix-admin:review"
+          docker build -t "$image" .
+          docker run --rm "$image" --help
+
+  coverage-upload:
+    name: ${{ matrix.layer }} coverage upload
+    if: >-
+      ${{ vars.TURNIX_ADMIN_UPLOAD_COVERAGE == 'true' &&
+          (github.event_name != 'pull_request' ||
+           github.event.pull_request.head.repo.full_name == github.repository) }}
+    needs: [quality, integration]
+    runs-on: ubuntu-slim
+    timeout-minutes: 8
+    permissions:
+      contents: read
+      code-quality: write
+      pull-requests: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - layer: Backend
+            artifact: backend-coverage
+            file: coverage.xml
+            language: Python
+          - layer: Frontend
+            artifact: frontend-coverage
+            file: cobertura-coverage.xml
+            language: TypeScript
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: ${{ matrix.artifact }}
+      - uses: actions/upload-code-coverage@v1
+        with:
+          file: ${{ matrix.file }}
+          language: ${{ matrix.language }}
+          label: ${{ matrix.artifact }}
+
+  required:
+    name: Required checks
+    if: always()
+    needs: [branch, quality, integration, codeql, coverage-upload]
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    steps:
+      - name: Require all CI jobs to pass
+        env:
+          BRANCH: ${{ needs.branch.result }}
+          QUALITY: ${{ needs.quality.result }}
+          INTEGRATION: ${{ needs.integration.result }}
+          CODEQL: ${{ needs.codeql.result }}
+          UPLOAD: ${{ needs.coverage-upload.result }}
+          PR: ${{ github.event_name == 'pull_request' }}
+          NATIVE_UPLOAD: >-
+            ${{ vars.TURNIX_ADMIN_UPLOAD_COVERAGE == 'true' &&
+                (github.event_name != 'pull_request' ||
+                 github.event.pull_request.head.repo.full_name == github.repository) }}
+        run: |
+          test "$CODEQL" = success
+          if [[ "$PR" == true ]]; then
+            test "$BRANCH:$QUALITY:$INTEGRATION" = success:success:success
+          else
+            test "$QUALITY:$INTEGRATION" = success:success
+          fi
+          if [[ "$NATIVE_UPLOAD" == true ]]; then
+            test "$UPLOAD" = success
+          fi
