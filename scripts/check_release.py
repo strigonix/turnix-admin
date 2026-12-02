@@ -10,6 +10,7 @@ from pathlib import Path
 
 INITIAL_RELEASE = "0.7.0"
 MANIFEST = Path("backend/pyproject.toml")
+CHANGELOG = "CHANGELOG.md"
 
 
 def version_tuple(version: str) -> tuple[int, ...]:
@@ -55,11 +56,28 @@ def version_at(ref: str) -> str:
     return tomllib.loads(git("show", f"{ref}:{MANIFEST}"))["project"]["version"]
 
 
+def changelog_at(ref: str) -> str:
+    return subprocess.check_output(["git", "show", f"{ref}:{CHANGELOG}"]).decode("utf-8")
+
+
+def is_initial_recovery(version: str, base: str) -> bool:
+    return (
+        version == INITIAL_RELEASE
+        and bool(git("ls-tree", "--name-only", base))
+        and version_at(base) == INITIAL_RELEASE
+        and changelog_heading(changelog_at(base))[1] == f"{INITIAL_RELEASE} (unreleased)"
+    )
+
+
 def require_new_version(version: str, base: str) -> None:
+    if git("tag", "--list", f"v{version}").strip():
+        raise ValueError("This release tag already exists.")
     if not git("ls-tree", "--name-only", base):
         if version != INITIAL_RELEASE:
             raise ValueError(f"The first release on an empty base must be {INITIAL_RELEASE}.")
-    elif version_tuple(version) <= version_tuple(version_at(base)):
+    elif not is_initial_recovery(version, base) and (
+        version_tuple(version) <= version_tuple(version_at(base))
+    ):
         raise ValueError("Bump the release version before merging to main.")
 
 
@@ -73,8 +91,6 @@ def check_release(base: str) -> None:
     if not base:
         return
     require_new_version(version, base)
-    if git("tag", "--list", f"v{version}").strip():
-        raise ValueError("This release tag already exists.")
 
 
 def main() -> None:

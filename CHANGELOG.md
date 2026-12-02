@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.7.0 (unreleased)
+## 0.7.0 — 2026-12-02
 
 ### Added
 
@@ -37,6 +37,9 @@
 
 ### Changed
 
+- Allow promotion of the initial `0.7.0` draft already on `main` when its
+  release tag is absent. Promotion dates the existing notes and validates the
+  full development snapshot before opening the release pull request.
 - Compose waits for the Turnix migration to finish successfully before
   starting Admin. The Spanish README includes the database grants.
 - Documented native and container settings in the Admin environment
