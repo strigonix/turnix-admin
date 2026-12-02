@@ -226,3 +226,83 @@ def test_initial_promotion_from_an_empty_main_preserves_previous_history(
         PREAMBLE + "## 0.7.0 — 2026-12-02\n\n- Admin CI.\n" + previous
     )
     assert run_git("merge-tree", "--write-tree", main, release) == tree
+
+
+@pytest.fixture
+def initial_recovery(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[str, str, str]:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("GIT_INDEX_FILE", raising=False)
+    run_git("init", "--quiet")
+    empty = fixture_commit({})
+    draft = (
+        PREAMBLE + "## 0.7.0 (unreleased)\n\n- Original Admin notes.\n\n"
+        "## 0.5.0\n\n- Older history.\n"
+    )
+    files = {"backend/pyproject.toml": '[project]\nversion = "0.7.0"\n'}
+    main = fixture_commit({**files, "CHANGELOG.md": draft, "script.py": "original\n"}, empty)
+    development = fixture_commit(
+        {
+            **files,
+            "CHANGELOG.md": draft.replace(
+                "- Original Admin notes.", "- Original Admin notes.\n- Recovery."
+            ),
+            "script.py": "corrected\n",
+        },
+        empty,
+    )
+    return main, development, draft
+
+
+def test_recover_initial_version_with_independent_main_and_development(
+    initial_recovery: tuple[str, str, str],
+) -> None:
+    main, development, draft = initial_recovery
+    assert (
+        subprocess.run(
+            ["git", "merge-tree", "--write-tree", main, development],
+            capture_output=True,
+            check=False,
+        ).returncode
+        == 1
+    )
+
+    tree = promotion.promotion_tree(main, development, DAY)
+    release = commit_from_tree(tree, main, development)
+    assert promotion.validate_promotion("release/0.7.0", release, main, development) == development
+    assert run_git("show", f"{release}:script.py") == "corrected"
+    expected = draft.replace("(unreleased)", "— 2026-12-02").replace(
+        "- Original Admin notes.", "- Original Admin notes.\n- Recovery."
+    )
+    assert promotion.changelog_at(release) == expected
+    assert run_git("merge-tree", "--write-tree", main, release) == tree
+
+
+def test_recovery_rejects_an_existing_tag_or_a_dated_initial_release(
+    initial_recovery: tuple[str, str, str],
+) -> None:
+    main, development, _ = initial_recovery
+    tree = promotion.promotion_tree(main, development, DAY)
+    released = commit_from_tree(tree, main, development)
+    with pytest.raises(ValueError, match="Bump the release version"):
+        promotion.require_new_version("0.7.0", released)
+
+    run_git("update-ref", "refs/tags/v0.7.0", released)
+    with pytest.raises(ValueError, match="tag already exists"):
+        promotion.require_new_version("0.7.0", main)
+
+
+def test_recovery_rejects_missing_original_notes_and_files(
+    initial_recovery: tuple[str, str, str],
+) -> None:
+    main, development, draft = initial_recovery
+    missing_notes = fixture_commit(
+        {"CHANGELOG.md": draft.replace("- Original Admin notes.\n", "")}, development
+    )
+    with pytest.raises(ValueError, match="Keep the original changelog notes"):
+        promotion.promotion_tree(main, missing_notes, DAY)
+
+    run_git("read-tree", development)
+    run_git("update-index", "--force-remove", "script.py")
+    missing_file = commit_from_tree(run_git("write-tree"), development)
+    with pytest.raises(ValueError, match="retain the files already on main"):
+        promotion.promotion_tree(main, missing_file, DAY)

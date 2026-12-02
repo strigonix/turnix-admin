@@ -9,29 +9,34 @@ from datetime import UTC, date, datetime
 from urllib.parse import urlencode
 
 from check_release import (
+    CHANGELOG,
+    changelog_at,
     changelog_date,
     changelog_heading,
     finalized_changelog,
     git,
+    is_initial_recovery,
     require_new_version,
     version_at,
     version_tuple,
 )
 
-CHANGELOG = "CHANGELOG.md"
 DEVELOPMENT = "refs/remotes/origin/development"
 MAIN = "refs/remotes/origin/main"
 
 
-def changelog_at(ref: str) -> str:
-    return subprocess.check_output(["git", "show", f"{ref}:{CHANGELOG}"]).decode("utf-8")
-
-
 def release_changelog(main: str, development: str, release_on: date) -> str:
-    draft = finalized_changelog(changelog_at(development), version_at(development), release_on)
+    version = version_at(development)
+    source = changelog_at(development)
+    draft = finalized_changelog(source, version, release_on)
     if not git("ls-tree", "--name-only", main):
         return draft
     published = changelog_at(main)
+    if is_initial_recovery(version, main):
+        source_lines = iter(source.splitlines())
+        if not all(line in source_lines for line in published.splitlines() if line.strip()):
+            raise ValueError("Keep the original changelog notes in the initial release recovery.")
+        return draft
     changelog_date(published, version_at(main))
     published_start = changelog_heading(published).start()
     heading = changelog_heading(draft)
@@ -67,7 +72,13 @@ def merged_tree(main: str, development: str) -> str:
 
 
 def promotion_tree(main: str, development: str, release_on: date) -> str:
-    merged = merged_tree(main, development)
+    if is_initial_recovery(version_at(development), main):
+        # The bootstrap trees share an empty ancestor, so changed files would be add/add conflicts.
+        if git("diff", "--name-only", "--diff-filter=D", main, development).strip():
+            raise ValueError("The initial release recovery must retain the files already on main.")
+        merged = git("rev-parse", f"{development}^{{tree}}").strip()
+    else:
+        merged = merged_tree(main, development)
     contents = release_changelog(main, development, release_on).encode()
     blob = subprocess.check_output(
         ["git", "hash-object", "-w", "--stdin"], input=contents, text=False
@@ -96,7 +107,7 @@ def validate_promotion(branch: str, head: str, main: str, development: str) -> s
     version = version_at(source)
     require_new_version(version, main)
     if branch != f"release/{version}":
-        raise ValueError("The release branch must match a newer version from development.")
+        raise ValueError("The release branch must match the promotable version from development.")
     released_on = changelog_date(changelog_at(revision), version)
     expected = promotion_tree(main, source, released_on)
     if git("rev-parse", f"{revision}^{{tree}}").strip() != expected:
@@ -285,8 +296,10 @@ def main() -> None:
             print(validate_promotion(args.branch, args.head, args.main, args.development))
         elif args.command == "preview":
             version = version_at(args.development)
-            if not git("ls-tree", "--name-only", args.main) or (
-                version_tuple(version) > version_tuple(version_at(args.main))
+            if (
+                not git("ls-tree", "--name-only", args.main)
+                or is_initial_recovery(version, args.main)
+                or version_tuple(version) > version_tuple(version_at(args.main))
             ):
                 require_new_version(version, args.main)
                 print(promotion_tree(args.main, args.development, datetime.now(UTC).date()))
